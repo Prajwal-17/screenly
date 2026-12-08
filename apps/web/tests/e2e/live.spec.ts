@@ -250,6 +250,76 @@ test("disconnect reconnects to saved state and finish failure can retry", async 
   await expect(page).toHaveURL(/\/interviews\/active\/feedback$/);
 });
 
+test("reconnect during microphone permission waits for a new resume", async ({
+  page,
+  api,
+}) => {
+  api.autoListen = false;
+  await page.addInitScript(() => {
+    const media = navigator.mediaDevices;
+    const getUserMedia = media.getUserMedia.bind(media);
+    let first = true;
+    media.getUserMedia = async (constraints) => {
+      if (first) {
+        first = false;
+        await new Promise<void>((resolve) => {
+          Object.assign(window, {
+            releaseMicrophone: resolve,
+            microphonePending: true,
+          });
+        });
+        const stream = await getUserMedia(constraints);
+        Object.assign(window, { firstMicrophoneStream: stream });
+        return stream;
+      }
+      return getUserMedia(constraints);
+    };
+  });
+  await page.goto("/interviews/active");
+  await page
+    .getByRole("button", { name: "Resume interview", exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "microphonePending")))
+    .toBe(true);
+  api.disconnect();
+  await page
+    .getByRole("button", { name: "Reconnect to resume", exact: true })
+    .click();
+  const resume = page.getByRole("button", {
+    name: "Resume interview",
+    exact: true,
+  });
+  await expect(resume).toBeEnabled();
+  await page.evaluate(() => Reflect.get(window, "releaseMicrophone")());
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const stream = Reflect.get(window, "firstMicrophoneStream") as
+          MediaStream | undefined;
+        return stream?.getTracks()[0]?.readyState;
+      }),
+    )
+    .toBe("ended");
+  await expect
+    .poll(() => api.clients.filter((event) => event.type === "start").length)
+    .toBe(0);
+  await expect(resume).toBeVisible();
+  await resume.click();
+  await expect
+    .poll(() => api.clients.filter((event) => event.type === "start").length, {
+      timeout: 45000,
+    })
+    .toBe(1);
+  await expect(
+    page.getByText("Listening to you", { exact: true }),
+  ).toBeVisible();
+  api.send({ type: "partial", text: "The conversation continues." });
+  await expect(page.locator("#live-transcript")).toContainText(
+    "The conversation continues.",
+  );
+});
+
 test("finish cancellation and guarded navigation preserve a live interview", async ({
   page,
 }) => {

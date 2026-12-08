@@ -90,6 +90,7 @@ process.addListener("SIGTERM", forwardSignal);
 try {
   if (command === "dev") {
     const local = readLocalConfig(process.env);
+    config.routes = [];
     config.vars.NODE_ENV = local.NODE_ENV;
     config.vars.ENABLE_DEV_LOGIN = local.ENABLE_DEV_LOGIN;
     await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });

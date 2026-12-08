@@ -329,17 +329,25 @@ export class Session {
   }
   async start() {
     if (useInterviewStore.getState().starting) return;
+    const socket = this.socket;
+    const isCurrent = () =>
+      !this.disposed &&
+      socket !== null &&
+      this.socket === socket &&
+      socket.readyState === WebSocket.OPEN;
+    if (!isCurrent()) return;
     useInterviewStore.setState({ starting: true, error: "", errorScope: null });
     try {
       await this.player.setPaused(false);
+      if (!isCurrent()) return;
       useInterviewStore.setState({ paused: false, pausePending: false });
       await this.player.unlock();
-      if (this.disposed) return;
+      if (!isCurrent()) return;
       try {
         await this.capture();
       } catch (error) {
+        if (!isCurrent()) return;
         this.stopCapture();
-        if (this.disposed) return;
         useInterviewStore.setState({
           error:
             error instanceof SpeechDetectionError
@@ -349,22 +357,20 @@ export class Session {
         });
         return;
       }
-      if (this.disposed) {
-        this.stopCapture();
-        return;
-      }
+      if (!isCurrent()) return;
       useInterviewStore.setState({ partial: "" });
       const last = useInterviewStore.getState().messages.at(-1);
       this.replayRequested =
         last?.role === "assistant" && last.status === "complete";
       this.send({ type: "start" });
     } catch (error) {
+      if (!isCurrent()) return;
       useInterviewStore.setState({
         error: error instanceof Error ? error.message : "Could not start.",
         starting: false,
       });
     } finally {
-      if (!this.disposed) useInterviewStore.setState({ starting: false });
+      if (isCurrent()) useInterviewStore.setState({ starting: false });
     }
   }
   private async capture() {

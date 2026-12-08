@@ -167,6 +167,7 @@ export type FixtureApi = {
     extractedText?: string;
   } | null;
   clients: ClientEvent[];
+  autoListen: boolean;
   sockets: Set<WebSocketRoute>;
   send: (event: ServerEvent) => void;
   disconnect: () => void;
@@ -200,6 +201,7 @@ export const test = base.extend<{ api: FixtureApi }>({
         },
         importFailure: null,
         clients: [],
+        autoListen: true,
         sockets: new Set(),
         send(event) {
           for (const socket of api.sockets) socket.send(JSON.stringify(event));
@@ -389,7 +391,7 @@ export const test = base.extend<{ api: FixtureApi }>({
             interview: detail,
           } satisfies ServerEvent),
         );
-        if (detail.status === "active")
+        if (detail.status === "active" && api.autoListen)
           socket.send(
             JSON.stringify({
               type: "status",
@@ -400,6 +402,13 @@ export const test = base.extend<{ api: FixtureApi }>({
           if (typeof message !== "string") return;
           const event = JSON.parse(message) as ClientEvent;
           api.clients.push(event);
+          if (event.type === "start" && !api.autoListen)
+            socket.send(
+              JSON.stringify({
+                type: "status",
+                status: "listening",
+              } satisfies ServerEvent),
+            );
           if (event.type === "pause") {
             detail.pausedAt = event.paused ? now : null;
             socket.send(
