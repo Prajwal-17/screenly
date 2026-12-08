@@ -128,6 +128,56 @@ test("the first question is requested without observation or end tools", async (
   expect(parts).toEqual(["How would you manage shared state?"]);
 });
 
+test("internal interview state in streamed text is never spoken", async () => {
+  const chunks = [
+    '{"revi',
+    'sion":3,"objective":"State and asynchronous UI","situation":"A search screen","sourceMessageIds":["one"],"constraints":["Keep results current"]}',
+    'How would you handle an object like {"name":"search"}?',
+  ];
+  fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(
+      [
+        ...chunks.map((content) => ({ choices: [{ delta: { content } }] })),
+        { choices: [{ delta: {}, finish_reason: "stop" }] },
+      ]
+        .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+        .join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    ),
+  );
+  let speech = "";
+  for await (const part of new LLMService(config).generateReply(
+    { ...interview, phase: "questions" },
+    new AbortController().signal,
+  ))
+    if (typeof part === "string") speech += part;
+  expect(speech).toBe('How would you handle an object like {"name":"search"}?');
+});
+
+test("incomplete internal state is rejected without leaking it into speech", async () => {
+  const chunks = [
+    { choices: [{ delta: { content: '{"revision":3,"objective":"secret' } }] },
+    { choices: [{ delta: {}, finish_reason: "stop" }] },
+  ];
+  fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(
+      chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") +
+        "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    ),
+  );
+  let speech = "";
+  const run = async () => {
+    for await (const part of new LLMService(config).generateReply(
+      { ...interview, phase: "questions" },
+      new AbortController().signal,
+    ))
+      if (typeof part === "string") speech += part;
+  };
+  await expect(run()).rejects.toThrow("incomplete internal state");
+  expect(speech).toBe("");
+});
+
 test("a tool-only observation is followed by speech before it can be adopted", async () => {
   const prepared: InterviewDetail = {
     ...interview,
